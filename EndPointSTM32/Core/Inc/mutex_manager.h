@@ -12,6 +12,7 @@
 // Declaração dos mutexes globais
 extern osMutexId_t queue_mutex;
 extern osMutexId_t queue_mutex1;
+extern osMutexId_t queue_mutex2;
 extern osMutexId_t print_mutex; // Mutex para impressão
 
 // Função para inicializar os mutexes

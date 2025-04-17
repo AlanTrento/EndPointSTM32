@@ -38,7 +38,7 @@ void print_nofiltered_message(J1939_Message msg) {
 
 
 void print_nofiltered_message(J1939_Message msg) {
-	osMutexAcquire(queue_mutex1, osWaitForever);
+	//osMutexAcquire(queue_mutex1, osWaitForever);
 	safe_printf("Mensagem - ID: 0x%08lX | DLC: %d | Dados: [", (unsigned long)msg.id, msg.dlc);
     for (int i = 0; i < msg.dlc; i++) {
         safe_printf("0x%02X", msg.data[i]);
@@ -47,12 +47,12 @@ void print_nofiltered_message(J1939_Message msg) {
         }
     }
     safe_printf("]\n");
-    osMutexRelease(queue_mutex1);
-    osDelay(pdMS_TO_TICKS(10));
+   // osMutexRelease(queue_mutex1);
+    osDelay(pdMS_TO_TICKS(100));
 }
 
 void print_filtered_message(J1939_Message msg) {
-	osMutexAcquire(queue_mutex1, osWaitForever);
+	//osMutexAcquire(queue_mutex2, osWaitForever);
 	safe_printf("Mensagem Filtrada - ID: 0x%08lX | DLC: %d | Dados: [", (unsigned long)msg.id, msg.dlc);
     for (int i = 0; i < msg.dlc; i++) {
         safe_printf("0x%02X", msg.data[i]);
@@ -61,6 +61,6 @@ void print_filtered_message(J1939_Message msg) {
         }
     }
     safe_printf("]\n");
-    osMutexRelease(queue_mutex1);
-    osDelay(pdMS_TO_TICKS(10));
+   // osMutexRelease(queue_mutex2);
+    osDelay(pdMS_TO_TICKS(100));
 }

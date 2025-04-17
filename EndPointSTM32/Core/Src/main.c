@@ -390,42 +390,45 @@ void StartDefaultTask(void *argument)
   /* Infinite loop */
   for(;;)
   {
-	  StartTaskGenerateMessages(NULL);
-    osDelay(1);
+      safe_printf("StartDefaultTask: Chamando StartTaskGenerateMessages...\n");
+
+      // Chama a função para gerar mensagens
+      StartTaskGenerateMessages(NULL);
+
+      // Adiciona um delay pequeno para evitar sobrecarga
+      safe_printf("StartDefaultTask: Delay de 1ms aplicado.\n");
+      osDelay(1);
   }
   /* USER CODE END 5 */
 }
 
 /* USER CODE BEGIN Header_StartTask02 */
-/**
-* @brief Function implementing the FilterJ1939 thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartTask02 */
-/* USER CODE BEGIN Header_StartTask02 */
-/**
-* @brief Function implementing the FilterJ1939 thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartTask02 */
+
 void StartTask02(void *argument) {
     J1939_Message received_msg;
 
     for (;;) {
-    	 // Recebe a mensagem da fila
-    	        if (xQueueReceive(message_queueHandle, &received_msg, portMAX_DELAY) == pdPASS) {
-    	            // Imprime a mensagem (mutex é gerenciado dentro da função)
-    	            print_nofiltered_message(received_msg);
+        // Recebe a mensagem da fila
+        if (xQueueReceive(message_queueHandle, &received_msg, portMAX_DELAY) == pdPASS) {
+            // Verifica se a mensagem recebida é válida
+            if (received_msg.id != 0 || received_msg.dlc > 0) {
+                // Imprime a mensagem (mutex é gerenciado dentro da função)
+                print_nofiltered_message(received_msg);
 
-    	            // Aplica o filtro
-    	            filter_graph_messages(received_msg.id, received_msg.data, received_msg.dlc);
+                // Aplica o filtro
+                filter_graph_messages(received_msg.id, received_msg.data, received_msg.dlc);
 
-    	            // Delay opcional (se necessário para controlar a taxa de processamento)
-    	            vTaskDelay(pdMS_TO_TICKS(10));
-    	        }
-    	    }
+                // Delay opcional (se necessário para controlar a taxa de processamento)
+                vTaskDelay(pdMS_TO_TICKS(10));
+            } else {
+                // Mensagem inválida recebida
+                safe_printf("Erro: mensagem inválida recebida da fila.\n");
+            }
+        } else {
+            // Falha ao receber mensagem da fila
+            safe_printf("Erro: falha ao receber mensagem da fila.\n");
+        }
+    }
 }
 
 /* USER CODE BEGIN Header_StartTask03 */
@@ -440,11 +443,19 @@ void StartTask03(void *argument) {
     J1939_Message received_msg;
 
     for (;;) {
+        safe_printf("StartTask03: Aguardando mensagem na fila message_queueHandle2...\n");
 
         if (xQueueReceive(message_queueHandle2, &received_msg, portMAX_DELAY) == pdPASS) {
+            safe_printf("StartTask03: Mensagem recebida - ID: 0x%X | DLC: %d\n", received_msg.id, received_msg.dlc);
+
+            // Imprime a mensagem filtrada
             print_filtered_message(received_msg);
 
+            // Adiciona um delay pequeno para controlar a taxa de processamento
+            safe_printf("StartTask03: Delay de 10ms aplicado.\n");
             vTaskDelay(pdMS_TO_TICKS(10));
+        } else {
+            safe_printf("StartTask03: Falha ao receber mensagem da fila.\n");
         }
     }
 }
