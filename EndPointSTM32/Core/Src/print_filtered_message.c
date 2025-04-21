@@ -28,7 +28,6 @@ void print_nofiltered_message(J1939_Message msg) {
     safe_printf("]\n");
 }
 */
-
 #include "print_filtered_message.h"
 #include <stdio.h> // Para safe_printf
 #include "cmsis_os.h" // Inclui as funções do FreeRTOS

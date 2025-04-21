@@ -55,14 +55,14 @@ UART_HandleTypeDef huart2;
 osThreadId_t J1939MensageHandle;
 const osThreadAttr_t J1939Mensage_attributes = {
   .name = "J1939Mensage",
-  .priority = (osPriority_t) osPriorityHigh,
+  .priority = (osPriority_t) osPriorityNormal,
   .stack_size = 128 * 4
 };
 /* Definitions for FilterJ1939 */
 osThreadId_t FilterJ1939Handle;
 const osThreadAttr_t FilterJ1939_attributes = {
   .name = "FilterJ1939",
-  .priority = (osPriority_t) osPriorityNormal1,
+  .priority = (osPriority_t) osPriorityNormal,
   .stack_size = 128 * 4
 };
 /* Definitions for DebugUART */
@@ -161,7 +161,7 @@ int main(void)
 
   /* Create the queue(s) */
   /* creation of message_queue */
-  message_queueHandle = osMessageQueueNew(36, sizeof(J1939_Message), &message_queue_attributes);
+  message_queueHandle = osMessageQueueNew(20, sizeof(J1939_Message), &message_queue_attributes);
   /* creation of message_queue2 */
   message_queueHandle2 = osMessageQueueNew(20, sizeof(J1939_Message), &message_queue2_attributes);
 
@@ -386,22 +386,24 @@ static void MX_GPIO_Init(void)
 /* USER CODE END Header_StartDefaultTask */
 void StartDefaultTask(void *argument)
 {
-  /* USER CODE BEGIN 5 */
-  /* Infinite loop */
-  for(;;)
-  {
-      safe_printf("StartDefaultTask: Chamando StartTaskGenerateMessages...\n");
+    /* Infinite loop */
+    for (;;)
+    {
+        // Chama a função para gerar mensagens
+        StartTaskGenerateMessages(NULL);
 
-      // Chama a função para gerar mensagens
-      StartTaskGenerateMessages(NULL);
+        // Verifica o estado da fila (vazia ou cheia)
+        UBaseType_t queue_space = uxQueueSpacesAvailable(message_queueHandle);
+        UBaseType_t queue_items = uxQueueMessagesWaiting(message_queueHandle);
 
-      // Adiciona um delay pequeno para evitar sobrecarga
-      safe_printf("StartDefaultTask: Delay de 1ms aplicado.\n");
-      osDelay(1);
-  }
-  /* USER CODE END 5 */
+        if (queue_space == 0) {
+            safe_printf("ERRO: Fila principal está cheia! Itens na fila: %lu\n", queue_items);
+        }
+
+        // Adiciona um delay pequeno para evitar sobrecarga
+        osDelay(1);
+    }
 }
-
 /* USER CODE BEGIN Header_StartTask02 */
 
 void StartTask02(void *argument) {
@@ -409,25 +411,28 @@ void StartTask02(void *argument) {
 
     for (;;) {
         // Recebe a mensagem da fila
-        if (xQueueReceive(message_queueHandle, &received_msg, portMAX_DELAY) == pdPASS) {
-            // Verifica se a mensagem recebida é válida
-            if (received_msg.id != 0 || received_msg.dlc > 0) {
-                // Imprime a mensagem (mutex é gerenciado dentro da função)
-                print_nofiltered_message(received_msg);
-
-                // Aplica o filtro
-                filter_graph_messages(received_msg.id, received_msg.data, received_msg.dlc);
-
-                // Delay opcional (se necessário para controlar a taxa de processamento)
-                vTaskDelay(pdMS_TO_TICKS(10));
-            } else {
-                // Mensagem inválida recebida
-                safe_printf("Erro: mensagem inválida recebida da fila.\n");
-            }
-        } else {
-            // Falha ao receber mensagem da fila
-            safe_printf("Erro: falha ao receber mensagem da fila.\n");
+        if (xQueueReceive(message_queueHandle, &received_msg, portMAX_DELAY) != pdPASS) {
+            safe_printf("ERRO: Falha ao receber mensagem da fila principal.\n");
+            continue;
         }
+
+        // Verifica se a mensagem recebida é válida
+        if (received_msg.id == 0 && received_msg.dlc == 0) {
+            safe_printf("ERRO: Mensagem inválida recebida da fila principal.\n");
+            continue;
+        }
+        //print_nofiltered_message(received_msg);
+        // Aplica o filtro
+        filter_graph_messages(received_msg.id, received_msg.data, received_msg.dlc);
+
+        // Verifica o estado da fila após processamento
+        UBaseType_t queue_space = uxQueueSpacesAvailable(message_queueHandle);
+        if (queue_space == 0) {
+            safe_printf("ERRO: Fila principal está cheia após processamento!\n");
+        }
+
+        // Delay opcional (se necessário para controlar a taxa de processamento)
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 
@@ -443,20 +448,29 @@ void StartTask03(void *argument) {
     J1939_Message received_msg;
 
     for (;;) {
-        safe_printf("StartTask03: Aguardando mensagem na fila message_queueHandle2...\n");
-
-        if (xQueueReceive(message_queueHandle2, &received_msg, portMAX_DELAY) == pdPASS) {
-            safe_printf("StartTask03: Mensagem recebida - ID: 0x%X | DLC: %d\n", received_msg.id, received_msg.dlc);
-
-            // Imprime a mensagem filtrada
-            print_filtered_message(received_msg);
-
-            // Adiciona um delay pequeno para controlar a taxa de processamento
-            safe_printf("StartTask03: Delay de 10ms aplicado.\n");
-            vTaskDelay(pdMS_TO_TICKS(10));
-        } else {
-            safe_printf("StartTask03: Falha ao receber mensagem da fila.\n");
+        // Verifica o estado da segunda fila antes de receber
+        UBaseType_t queue_space = uxQueueSpacesAvailable(message_queueHandle2);
+        if (queue_space == 0) {
+            safe_printf("ERRO: Fila secundária está cheia!\n");
         }
+
+        // Recebe a mensagem da fila
+        if (xQueueReceive(message_queueHandle2, &received_msg, portMAX_DELAY) != pdPASS) {
+            safe_printf("ERRO: Falha ao receber mensagem da fila secundária.\n");
+            continue;
+        }
+
+        // Imprime a mensagem filtrada
+        print_filtered_message(received_msg);
+
+        // Verifica o estado da fila após processamento
+        queue_space = uxQueueSpacesAvailable(message_queueHandle2);
+        if (queue_space == 0) {
+            safe_printf("ERRO: Fila secundária está cheia após processamento!\n");
+        }
+
+        // Adiciona um delay pequeno para controlar a taxa de processamento
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 /**

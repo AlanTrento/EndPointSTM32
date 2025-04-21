@@ -60,7 +60,7 @@ void initialize_mutexes() {
 // Função thread-safe para impressão
 void safe_printf(const char* format, ...) {
     // Adquire o mutex de impressão
-    osMutexAcquire(print_mutex, osWaitForever);
+    osMutexAcquire(print_mutex, pdMS_TO_TICKS(10));
 
     // Imprime a mensagem usando vprintf
     va_list args;

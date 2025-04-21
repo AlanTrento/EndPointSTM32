@@ -34,17 +34,18 @@ void send_timed_message(uint32_t id, uint8_t *data, uint8_t dlc, uint32_t interv
         memcpy(msg.data, data, dlc);
 
         // Envia a mensagem para a fila
-        if (xQueueSend(message_queueHandle, &msg, portMAX_DELAY) == pdPASS) {
-            printf("Mensagem enviada para fila - ID: 0x%lX | DLC: %d | Dados: [%02X, %02X, %02X, %02X, %02X, %02X, %02X, %02X]\n",
-                   msg.id, msg.dlc,
-                   msg.data[0], msg.data[1], msg.data[2], msg.data[3],
-                   msg.data[4], msg.data[5], msg.data[6], msg.data[7]);
+        if (xQueueSend(message_queueHandle, &msg, pdMS_TO_TICKS(100)) != pdPASS) {
+            printf("Erro ao enviar mensagem para fila - ID: 0x%lX (Fila cheia ou timeout)\n", msg.id);
         } else {
-            printf("Erro ao enviar mensagem para fila - ID: 0x%lX\n", msg.id);
+            // Atualiza o timestamp do último envio
+            *last_sent = current_time;
         }
 
-        // Atualiza o timestamp do último envio
-        *last_sent = current_time;
+        // Verifica se a fila está cheia
+        UBaseType_t queue_space = uxQueueSpacesAvailable(message_queueHandle);
+        if (queue_space == 0) {
+            printf("AVISO: A fila está cheia! Não é possível enviar mais mensagens.\n");
+        }
     }
 }
 
@@ -61,12 +62,10 @@ void StartTaskGenerateMessages(void *argument) {
     int vehicle_speed = 0;            // Velocidade do veículo inicial
     int brake_status = 0;             // Estado do freio (0 = desativado, 1 = ativado)
     int aux_fuel_level = 0;           // Nível de combustível no tanque auxiliar inicial
-
-    // Novos parâmetros para gráficos
-    int seed_count = 0;              // Contagem inicial de sementes
-    int liters_sprayed = 0;          // Litros pulverizados inicial
-    int ambient_temp = 20;           // Temperatura ambiente inicial (°C)
-    int fuel_level_main = 100;       // Nível de combustível no tanque principal inicial (%)
+    int seed_count = 0;               // Contagem inicial de sementes
+    int liters_sprayed = 0;           // Litros pulverizados inicial
+    int ambient_temp = 20;            // Temperatura ambiente inicial (°C)
+    int fuel_level_main = 100;        // Nível de combustível no tanque principal inicial (%)
 
     // Timestamps para controle de intervalo
     uint32_t last_sent_engine = 0;
@@ -104,7 +103,7 @@ void StartTaskGenerateMessages(void *argument) {
         ambient_temp += 1;           // Incrementa temperatura ambiente
         fuel_level_main -= 1;        // Decrementa nível de combustível no tanque principal
 
-        // Limites realistas para as mensagens anteriores
+        // Limites realistas para as mensagens
         if (engine_speed > 6000) engine_speed = 6000;
         if (coolant_temp > 120) coolant_temp = 120;
         if (oil_pressure > 500) oil_pressure = 500;
@@ -114,14 +113,12 @@ void StartTaskGenerateMessages(void *argument) {
         if (intake_air_temp > 100) intake_air_temp = 100;
         if (vehicle_speed > 120) vehicle_speed = 120;
         if (aux_fuel_level > 100) aux_fuel_level = 100;
-
-        // Limites realistas para as novas mensagens
         if (seed_count > 10000) seed_count = 10000;          // Máximo de 10.000 sementes
         if (liters_sprayed > 500) liters_sprayed = 500;      // Máximo de 500 litros
         if (ambient_temp > 40) ambient_temp = 40;           // Máximo de 40°C
         if (fuel_level_main < 0) fuel_level_main = 0;       // Mínimo de 0%
 
-        // Montagem dos dados das mensagens antigas
+        // Montagem dos dados das mensagens
         unsigned char engine_data[8] = {0x01, 0xFF, 0x00, (unsigned char)(engine_speed & 0xFF), 0x00, 0x00, 0x00, 0x00};
         unsigned char coolant_data[8] = {0x02, 0x00, 0x00, (unsigned char)(coolant_temp & 0xFF), 0x00, 0x00, 0x00, 0x00};
         unsigned char oil_data[8] = {0x03, 0x00, 0x00, (unsigned char)(oil_pressure & 0xFF), 0x00, 0x00, 0x00, 0x00};
@@ -132,8 +129,6 @@ void StartTaskGenerateMessages(void *argument) {
         unsigned char speed_data[8] = {0x08, 0x00, 0x00, (unsigned char)(vehicle_speed & 0xFF), 0x00, 0x00, 0x00, 0x00};
         unsigned char brake_data[8] = {0x09, 0x00, 0x00, (unsigned char)(brake_status & 0xFF), 0x00, 0x00, 0x00, 0x00};
         unsigned char aux_fuel_data[8] = {0x0A, 0x00, 0x00, (unsigned char)(aux_fuel_level & 0xFF), 0x00, 0x00, 0x00, 0x00};
-
-        // Montagem dos dados das novas mensagens para gráficos
         unsigned char seed_data[8] = {0x0B, 0x00, 0x00, (unsigned char)((seed_count >> 8) & 0xFF), (unsigned char)(seed_count & 0xFF), 0x00, 0x00, 0x00};
         unsigned char spray_data[8] = {0x0C, 0x00, 0x00, (unsigned char)((liters_sprayed >> 8) & 0xFF), (unsigned char)(liters_sprayed & 0xFF), 0x00, 0x00, 0x00};
         unsigned char temp_data[8] = {0x0D, 0x00, 0x00, (unsigned char)(ambient_temp & 0xFF), 0x00, 0x00, 0x00, 0x00};
