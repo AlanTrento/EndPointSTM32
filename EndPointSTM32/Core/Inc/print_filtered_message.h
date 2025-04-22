@@ -10,7 +10,7 @@
 typedef struct {
     uint32_t id;       // ID da mensagem
     uint8_t dlc;       // Tamanho dos dados (Data Length Code)
-    uint8_t data[8];   // Dados da mensagem (máximo de 8 bytes)
+    uint8_t data[8];   // Dados da mensagem (máximo de 8 bytes)//
 } J1939_Message;
 
 // Função para imprimir mensagens filtradas

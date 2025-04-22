@@ -38,7 +38,7 @@ void print_nofiltered_message(J1939_Message msg) {
 // Declaração das filas globais
 extern osMessageQueueId_t message_print_queue;
 extern osMessageQueueId_t message_buffer_queue;
-
+//
 /**
  * @brief Envia uma mensagem filtrada para a fila de buffer.
  *

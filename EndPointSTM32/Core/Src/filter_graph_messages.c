@@ -44,7 +44,7 @@ void filter_graph_messages(uint32_t id, uint8_t data[], int dlc) {
 
             // Envia a mensagem filtrada para a segunda fila
             if (xQueueSend(message_queueHandle2, &filtered_msg, portMAX_DELAY) != pdPASS) {
-                // Log de erro: Falha ao enviar mensagem para a fila
+                // Log de erro: Falha ao enviar mensagem para a fila//
                 safe_printf("Erro: Falha ao enviar mensagem para message_queueHandle2 - ID: 0x%X\n", id);
             }
 

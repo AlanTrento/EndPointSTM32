@@ -21,7 +21,7 @@ void initialize_mutexes() {
         .name = "Mutex",          // Nome do mutex (opcional)
         .attr_bits = osMutexPrioInherit, // Habilita herança de prioridade
         .cb_mem = NULL,           // Gerenciamento automático de memória
-        .cb_size = 0              // Tamanho padrão
+        .cb_size = 0              // Tamanho padrão//
     };
 
     // Inicializa queue_mutex com herança de prioridade

@@ -438,11 +438,11 @@ void StartDefaultTask(void *argument)
         osDelay(1);
     }
 }
-/* USER CODE BEGIN Header_StartTask02 */
+/* USER CODE BEGIN Header_StartTask02 *///
 
 void StartTask02(void *argument) {
     J1939_Message received_msg;
-
+//
     for (;;) {
         // Recebe a mensagem da fila
         if (xQueueReceive(message_queueHandle, &received_msg, portMAX_DELAY) != pdPASS) {
