@@ -10,7 +10,7 @@
 #include <string.h>   // Para memcpy
 #include "FreeRTOS.h"
 #include "queue.h"
-
+#include "mutex_manager.h"
 // Declaração da fila global
 extern osMessageQueueId_t message_queueHandle;
 
@@ -21,7 +21,39 @@ typedef struct {
     uint8_t data[8];   // Dados da mensagem (máximo de 8 bytes)
 } J1939_Message;
 
-// Função genérica para enviar mensagens temporizadas
+
+
+void send_timed_message(uint32_t id, uint8_t *data, uint8_t dlc, uint32_t interval_ms, uint32_t *last_sent) {
+    uint32_t current_time = xTaskGetTickCount() * portTICK_PERIOD_MS;
+
+    // Verifica se é hora de enviar a mensagem
+    if ((current_time - *last_sent) >= interval_ms) {
+        // Verifica o espaço disponível na fila antes de criar a mensagem
+        UBaseType_t queue_space = uxQueueSpacesAvailable(message_queueHandle);
+        if (queue_space == 0) {
+            // A fila está cheia, imprime um aviso e ignora a mensagem
+            safe_printf("AVISO: Fila cheia! Mensagem ignorada - ID: 0x%lX\n", id);
+            return; // Sai da função sem enviar a mensagem
+        }
+
+        // Cria a mensagem
+        J1939_Message msg;
+        msg.id = id;
+        msg.dlc = dlc;
+        memcpy(msg.data, data, dlc);
+
+        // Envia a mensagem para a fila
+        if (xQueueSend(message_queueHandle, &msg, pdMS_TO_TICKS(100)) != pdPASS) {
+            safe_printf("Erro ao enviar mensagem para fila - ID: 0x%lX (timeout)\n", msg.id);
+        } else {
+            // Atualiza o timestamp do último envio
+            *last_sent = current_time;
+        }
+    }
+}
+
+
+/*// Função genérica para enviar mensagens temporizadas
 void send_timed_message(uint32_t id, uint8_t *data, uint8_t dlc, uint32_t interval_ms, uint32_t *last_sent) {
     uint32_t current_time = xTaskGetTickCount() * portTICK_PERIOD_MS;
 
@@ -47,7 +79,7 @@ void send_timed_message(uint32_t id, uint8_t *data, uint8_t dlc, uint32_t interv
             printf("AVISO: A fila está cheia! Não é possível enviar mais mensagens.\n");
         }
     }
-}
+}*/
 
 // Task para geração de mensagens
 void StartTaskGenerateMessages(void *argument) {

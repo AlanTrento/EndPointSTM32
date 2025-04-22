@@ -72,6 +72,13 @@ const osThreadAttr_t DebugUART_attributes = {
   .priority = (osPriority_t) osPriorityNormal,
   .stack_size = 128 * 4
 };
+const osThreadAttr_t ImprimeTask_attributes = {
+    .name = "ImprimeTask",
+    .priority = (osPriority_t)osPriorityNormal,
+    .stack_size = 128 * 4
+};
+osThreadId_t ImprimeTaskHandle;
+
 /* Definitions for message_queue */
 osMessageQueueId_t message_queueHandle;
 const osMessageQueueAttr_t message_queue_attributes = {
@@ -81,6 +88,13 @@ osMessageQueueId_t message_queueHandle2;
 const osMessageQueueAttr_t message_queue2_attributes = {
   .name = "message_queue2"
 };
+
+// Declaração da nova fila global
+osMessageQueueId_t message_print_queue;
+const osMessageQueueAttr_t message_print_queue_attributes = {
+    .name = "message_print_queue"
+};
+osMessageQueueId_t message_buffer_queue;
 
 
 /* USER CODE BEGIN PV */
@@ -95,7 +109,7 @@ static void MX_USART1_UART_Init(void);
 void StartDefaultTask(void *argument);
 void StartTask02(void *argument);
 void StartTask03(void *argument);
-
+void TaskImprime(void *argument);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -161,12 +175,29 @@ int main(void)
 
   /* Create the queue(s) */
   /* creation of message_queue */
-  message_queueHandle = osMessageQueueNew(20, sizeof(J1939_Message), &message_queue_attributes);
+  message_queueHandle = osMessageQueueNew(40, sizeof(J1939_Message), &message_queue_attributes);
   /* creation of message_queue2 */
-  message_queueHandle2 = osMessageQueueNew(20, sizeof(J1939_Message), &message_queue2_attributes);
+  message_queueHandle2 = osMessageQueueNew(40, sizeof(J1939_Message), &message_queue2_attributes);
 
-  if (message_queueHandle == NULL || message_queueHandle2 == NULL) {
-      printf("Erro ao criar filas.\n");
+  message_buffer_queue = osMessageQueueNew(40, sizeof(J1939_Message), NULL);
+
+  message_print_queue = osMessageQueueNew(60, sizeof(char[128]), &message_print_queue_attributes);
+
+  /*if (message_queueHandle == NULL || message_queueHandle2 == NULL || message_print_queue == NULL || message_buffer_queue == NULL) {
+      safe_printf("Erro ao criar filas.\n");
+  }*/
+
+  if (message_queueHandle == NULL) {
+      safe_printf("Erro: Falha ao criar message_queueHandle.\n");
+  }
+  if (message_queueHandle2 == NULL) {
+      safe_printf("Erro: Falha ao criar message_queueHandle2.\n");
+  }
+  if (message_print_queue == NULL) {
+      safe_printf("Erro: Falha ao criar message_print_queue.\n");
+  }
+  if (message_buffer_queue == NULL) {
+      safe_printf("Erro: Falha ao criar message_buffer_queue.\n");
   }
   /* Create the thread(s) */
 
@@ -183,6 +214,9 @@ int main(void)
 
   /* creation of DebugUART */
   DebugUARTHandle = osThreadNew(StartTask03, NULL, &DebugUART_attributes);
+
+
+  ImprimeTaskHandle = osThreadNew(TaskImprime, NULL, &ImprimeTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -473,6 +507,32 @@ void StartTask03(void *argument) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
+
+
+void TaskImprime(void *argument) {
+    J1939_Message received_msg;
+
+    while (1) {
+        // Aguarda uma mensagem na fila de buffer
+        if (xQueueReceive(message_buffer_queue, &received_msg, portMAX_DELAY) == pdPASS) {
+            // Imprime a mensagem recebida
+            safe_printf("Mensagem Impressa - ID: 0x%08lX | DLC: %d | Dados: [", received_msg.id, received_msg.dlc);
+            for (int i = 0; i < received_msg.dlc; i++) {
+                safe_printf("0x%02X", received_msg.data[i]);
+                if (i < received_msg.dlc - 1) {
+                    safe_printf(", ");
+                }
+            }
+            safe_printf("]\n");
+        } else {
+            safe_printf("Erro ao receber mensagem da fila de buffer.\n");
+        }
+
+        // Adiciona um pequeno delay para evitar sobrecarga
+        osDelay(pdMS_TO_TICKS(10));
+    }
+}
+
 /**
   * @brief  Period elapsed callback in non blocking mode
   * @note   This function is called  when TIM2 interrupt took place, inside

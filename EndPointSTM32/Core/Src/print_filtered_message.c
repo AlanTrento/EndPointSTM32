@@ -35,31 +35,37 @@ void print_nofiltered_message(J1939_Message msg) {
 #include "queue.h"
 #include "mutex_manager.h"
 
+// Declaração das filas globais
+extern osMessageQueueId_t message_print_queue;
+extern osMessageQueueId_t message_buffer_queue;
 
-void print_nofiltered_message(J1939_Message msg) {
-	//osMutexAcquire(queue_mutex1, osWaitForever);
-	safe_printf("Mensagem - ID: 0x%08lX | DLC: %d | Dados: [", (unsigned long)msg.id, msg.dlc);
-    for (int i = 0; i < msg.dlc; i++) {
-        safe_printf("0x%02X", msg.data[i]);
-        if (i < msg.dlc - 1) {
-            safe_printf(", ");
+/**
+ * @brief Envia uma mensagem filtrada para a fila de buffer.
+ *
+ * @param msg A mensagem J1939 a ser enviada.
+ */
+void print_filtered_message(J1939_Message msg) {
+    // Verifica o espaço disponível na fila antes de enviar
+    UBaseType_t queue_space = uxQueueSpacesAvailable(message_buffer_queue);
+    if (queue_space > 0) {
+        // Envia a mensagem filtrada para a fila de buffer
+        if (xQueueSend(message_buffer_queue, &msg, portMAX_DELAY) != pdPASS) {
+            safe_printf("Erro: Falha ao enviar mensagem filtrada para message_buffer_queue - ID: 0x%08lX\n", msg.id);
         }
+    } else {
+        safe_printf("AVISO: Fila de buffer cheia! Mensagem filtrada ignorada - ID: 0x%08lX\n", msg.id);
     }
-    safe_printf("]\n");
-   // osMutexRelease(queue_mutex1);
-    osDelay(pdMS_TO_TICKS(100));
 }
 
-void print_filtered_message(J1939_Message msg) {
-	//osMutexAcquire(queue_mutex2, osWaitForever);
-	safe_printf("Mensagem Filtrada - ID: 0x%08lX | DLC: %d | Dados: [", (unsigned long)msg.id, msg.dlc);
-    for (int i = 0; i < msg.dlc; i++) {
-        safe_printf("0x%02X", msg.data[i]);
-        if (i < msg.dlc - 1) {
-            safe_printf(", ");
+void print_nofiltered_message(J1939_Message msg) {
+    // Verifica o espaço disponível na fila antes de enviar
+    UBaseType_t queue_space = uxQueueSpacesAvailable(message_buffer_queue);
+    if (queue_space > 0) {
+        // Envia a mensagem não filtrada para a fila de buffer
+        if (xQueueSend(message_buffer_queue, &msg, portMAX_DELAY) != pdPASS) {
+            safe_printf("Erro: Falha ao enviar mensagem não filtrada para message_buffer_queue - ID: 0x%08lX\n", msg.id);
         }
+    } else {
+        safe_printf("AVISO: Fila de buffer cheia! Mensagem não filtrada ignorada - ID: 0x%08lX\n", msg.id);
     }
-    safe_printf("]\n");
-   // osMutexRelease(queue_mutex2);
-    osDelay(pdMS_TO_TICKS(100));
 }
