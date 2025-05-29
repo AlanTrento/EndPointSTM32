@@ -34,10 +34,11 @@ void print_nofiltered_message(J1939_Message msg) {
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "mutex_manager.h"
-
+#include "global.h"
 // Declaração das filas globais
-extern osMessageQueueId_t message_print_queue;
+
 extern osMessageQueueId_t message_buffer_queue;
+extern osMessageQueueId_t message_print_queue;
 //
 /**
  * @brief Envia uma mensagem filtrada para a fila de buffer.
@@ -53,7 +54,8 @@ void print_filtered_message(J1939_Message msg) {
             safe_printf("Erro: Falha ao enviar mensagem filtrada para message_buffer_queue - ID: 0x%08lX\n", msg.id);
         }
     } else {
-        safe_printf("AVISO: Fila de buffer cheia! Mensagem filtrada ignorada - ID: 0x%08lX\n", msg.id);
+        safe_printf("04 AVISO: Fila de buffer cheia! Mensagem filtrada ignorada - ID: 0x%08lX\n", msg.id);
+        return;
     }
 }
 
@@ -66,6 +68,7 @@ void print_nofiltered_message(J1939_Message msg) {
             safe_printf("Erro: Falha ao enviar mensagem não filtrada para message_buffer_queue - ID: 0x%08lX\n", msg.id);
         }
     } else {
-        safe_printf("AVISO: Fila de buffer cheia! Mensagem não filtrada ignorada - ID: 0x%08lX\n", msg.id);
+        safe_printf("03 AVISO: Fila de buffer cheia! Mensagem não filtrada ignorada - ID: 0x%08lX\n", msg.id);
+        return ;
     }
 }

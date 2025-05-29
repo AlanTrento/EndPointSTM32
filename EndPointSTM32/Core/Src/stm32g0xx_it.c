@@ -20,6 +20,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "stm32g0xx_it.h"
+#include "global.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 /* USER CODE END Includes */
@@ -85,7 +86,14 @@ void NMI_Handler(void)
 void HardFault_Handler(void)
 {
   /* USER CODE BEGIN HardFault_IRQn 0 */
+	  __disable_irq();
 
+	    // Tenta imprimir via huart2
+	    HAL_UART_Transmit(&huart2, (uint8_t*)"[ERRO] HardFault_Handler ativado!\r\n", 35, HAL_MAX_DELAY);
+
+	    while (1) {
+	        // Trava para depuração
+	    }
   /* USER CODE END HardFault_IRQn 0 */
   while (1)
   {

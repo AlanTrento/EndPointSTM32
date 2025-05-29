@@ -26,7 +26,12 @@
 #include "print_filtered_message.h"
 #include "filter_graph_messages.h"
 #include "mutex_manager.h"
-
+#include "e220.h"
+#include "stm32g0xx_hal.h"
+#include "stm32g0xx_hal_uart.h"
+#include "stm32g0xx_hal_def.h"
+#include "print_managers.h"
+#include "global.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
@@ -50,13 +55,15 @@
 /* Private variables ---------------------------------------------------------*/
 UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
+osMutexId_t print_mutex = NULL;
+
 /*commit aqq*/
 /* Definitions for J1939Mensage */
 osThreadId_t J1939MensageHandle;
 const osThreadAttr_t J1939Mensage_attributes = {
   .name = "J1939Mensage",
   .priority = (osPriority_t) osPriorityNormal,
-  .stack_size = 128 * 4
+  .stack_size = 512 * 4//  .stack_size = 128 * 4
 };
 /* Definitions for FilterJ1939 */
 osThreadId_t FilterJ1939Handle;
@@ -74,9 +81,9 @@ const osThreadAttr_t DebugUART_attributes = {
 };
 const osThreadAttr_t ImprimeTask_attributes = {
     .name = "ImprimeTask",
-    .priority = (osPriority_t)osPriorityNormal,
-    .stack_size = 128 * 4
-};
+    .priority = (osPriority_t)osPriorityAboveNormal,
+    .stack_size = 512 * 4
+};//aumentei a prioridade
 osThreadId_t ImprimeTaskHandle;
 
 /* Definitions for message_queue */
@@ -94,7 +101,7 @@ osMessageQueueId_t message_print_queue;
 const osMessageQueueAttr_t message_print_queue_attributes = {
     .name = "message_print_queue"
 };
-osMessageQueueId_t message_buffer_queue;
+osMessageQueueId_t message_buffer_queue = NULL;
 
 
 /* USER CODE BEGIN PV */
@@ -110,6 +117,7 @@ void StartDefaultTask(void *argument);
 void StartTask02(void *argument);
 void StartTask03(void *argument);
 void TaskImprime(void *argument);
+struct LoRa_Handler LoraTX = {0};
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -152,8 +160,22 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_USART2_UART_Init();
+
   MX_USART1_UART_Init();
+  // Validação opcional
+   if (huart1.Instance == NULL || huart1.gState != HAL_UART_STATE_READY) {
+       safe_printf_uart(&huart2, "[ERRO] USART1 não está pronta.\r\n");
+       while (1);
+   }
+  LoraTX.uart_handler = &huart1;
+  // Teste se foi setado corretamente
+  if (LoraTX.uart_handler == NULL || LoraTX.uart_handler->gState != HAL_UART_STATE_READY) {
+      safe_printf_uart(&huart2, "[ERRO] LoraTX.uart_handler não configurado!\r\n");
+      while (1);
+  }
+
   /* USER CODE BEGIN 2 */
+  // Sete o handler do LoRa
 
   /* USER CODE END 2 */
 
@@ -163,6 +185,10 @@ int main(void)
   /* USER CODE BEGIN RTOS_MUTEX */
   // Criação do mutex
   initialize_mutexes();
+  if (print_mutex == NULL) {
+          safe_printf_uart(&huart2, "[ERRO] Mutex print_mutex não criado.\r\n");
+          while (1);
+      }
   /* USER CODE END RTOS_MUTEX */
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */
@@ -174,31 +200,36 @@ int main(void)
   /* USER CODE END RTOS_TIMERS */
 
   /* Create the queue(s) */
+  message_buffer_queue = osMessageQueueNew(60, sizeof(J1939_Message), NULL);
+  if (message_buffer_queue == NULL) {
+        safe_printf("Erro: Falha ao criar message_buffer_queue.\n");
+        while (1);
+  } else {
+          safe_printf_uart(&huart2, "[INFO] message_buffer_queue criada com sucesso.\r\n");
+      }
+
   /* creation of message_queue */
   message_queueHandle = osMessageQueueNew(40, sizeof(J1939_Message), &message_queue_attributes);
+  if (message_queueHandle == NULL) {
+        safe_printf("Erro: Falha ao criar message_queueHandle.\n");
+        while (1);
+    }
   /* creation of message_queue2 */
   message_queueHandle2 = osMessageQueueNew(40, sizeof(J1939_Message), &message_queue2_attributes);
-
-  message_buffer_queue = osMessageQueueNew(40, sizeof(J1939_Message), NULL);
+  if (message_queueHandle2 == NULL) {
+        safe_printf("Erro: Falha ao criar message_queueHandle2.\n");
+        while (1);
+    }
 
   message_print_queue = osMessageQueueNew(60, sizeof(char[128]), &message_print_queue_attributes);
-
+  if (message_print_queue == NULL) {
+       safe_printf("Erro: Falha ao criar message_print_queue.\n");
+       while (1);
+   }
   /*if (message_queueHandle == NULL || message_queueHandle2 == NULL || message_print_queue == NULL || message_buffer_queue == NULL) {
       safe_printf("Erro ao criar filas.\n");
   }*/
 
-  if (message_queueHandle == NULL) {
-      safe_printf("Erro: Falha ao criar message_queueHandle.\n");
-  }
-  if (message_queueHandle2 == NULL) {
-      safe_printf("Erro: Falha ao criar message_queueHandle2.\n");
-  }
-  if (message_print_queue == NULL) {
-      safe_printf("Erro: Falha ao criar message_print_queue.\n");
-  }
-  if (message_buffer_queue == NULL) {
-      safe_printf("Erro: Falha ao criar message_buffer_queue.\n");
-  }
   /* Create the thread(s) */
 
   /* USER CODE BEGIN RTOS_QUEUES */
@@ -297,7 +328,7 @@ static void MX_USART1_UART_Init(void)
 
   /* USER CODE END USART1_Init 1 */
   huart1.Instance = USART1;
-  huart1.Init.BaudRate = 115200;
+  huart1.Init.BaudRate = 9600;
   huart1.Init.WordLength = UART_WORDLENGTH_8B;
   huart1.Init.StopBits = UART_STOPBITS_1;
   huart1.Init.Parity = UART_PARITY_NONE;
@@ -345,7 +376,7 @@ static void MX_USART2_UART_Init(void)
 
   /* USER CODE END USART2_Init 1 */
   huart2.Instance = USART2;
-  huart2.Init.BaudRate = 115200;
+  huart2.Init.BaudRate = 9600;
   huart2.Init.WordLength = UART_WORDLENGTH_8B;
   huart2.Init.StopBits = UART_STOPBITS_1;
   huart2.Init.Parity = UART_PARITY_NONE;
@@ -403,6 +434,33 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
   HAL_GPIO_Init(LED_GREEN_GPIO_Port, &GPIO_InitStruct);
 
+
+  /*Configure GPIO pin : PA10 */
+   GPIO_InitStruct.Pin = GPIO_PIN_10;
+   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+   GPIO_InitStruct.Pull = GPIO_NOPULL;
+   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+   /*Configure GPIO pin : PB5 */
+   GPIO_InitStruct.Pin = GPIO_PIN_5;
+   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+   GPIO_InitStruct.Pull = GPIO_NOPULL;
+   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+   // USART2: PA2 (TX), PA3 (RX)
+   GPIO_InitStruct.Pin = GPIO_PIN_2 | GPIO_PIN_3;
+   GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+   GPIO_InitStruct.Alternate = GPIO_AF0_USART2; // USART2 (PA2/PA3)
+   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+   // USART1: PC4 (TX), PC5 (RX)
+   GPIO_InitStruct.Pin = GPIO_PIN_4 | GPIO_PIN_5;
+   GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+   GPIO_InitStruct.Alternate = GPIO_AF4_USART1; // USART1 (PC4/PC5)
+   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+
 /* USER CODE BEGIN MX_GPIO_Init_2 */
 /* USER CODE END MX_GPIO_Init_2 */
 }
@@ -420,9 +478,11 @@ static void MX_GPIO_Init(void)
 /* USER CODE END Header_StartDefaultTask */
 void StartDefaultTask(void *argument)
 {
+
     /* Infinite loop */
     for (;;)
     {
+
         // Chama a função para gerar mensagens
         StartTaskGenerateMessages(NULL);
 
@@ -508,27 +568,38 @@ void StartTask03(void *argument) {
     }
 }
 
-
 void TaskImprime(void *argument) {
     J1939_Message received_msg;
+    static uint8_t send_buffer[256];
+    LoraTX.uart_handler = &huart1;
+    //uint8_t test_data[] = "TESTE LoRa TX via USART1\r\n";
+    // Validação crítica
+    if (message_buffer_queue == NULL) {
+        safe_printf_uart(&huart2, "[ERRO] message_buffer_queue NÃO INICIALIZADA!\r\n");
+        while (1);
+    }
+
+    if (LoraTX.uart_handler == NULL) {
+        safe_printf_uart(&huart2, "[ERRO] LoraTX.uart_handler NÃO DEFINIDO!\r\n");
+        while (1);
+    }
+
+    if (print_mutex == NULL) {
+        safe_printf_uart(&huart2, "[ERRO] print_mutex NÃO CONFIGURADO!\r\n");
+        while (1);
+    }
 
     while (1) {
-        // Aguarda uma mensagem na fila de buffer
+    	//int8_t result = E220_transmit_payload(&LoraTX, test_data, sizeof(test_data) - 1);
         if (xQueueReceive(message_buffer_queue, &received_msg, portMAX_DELAY) == pdPASS) {
-            // Imprime a mensagem recebida
-            safe_printf("Mensagem Impressa - ID: 0x%08lX | DLC: %d | Dados: [", received_msg.id, received_msg.dlc);
-            for (int i = 0; i < received_msg.dlc; i++) {
-                safe_printf("0x%02X", received_msg.data[i]);
-                if (i < received_msg.dlc - 1) {
-                    safe_printf(", ");
-                }
-            }
-            safe_printf("]\n");
+
+        	format_message_as_json(&received_msg, (char*)send_buffer);
+            safe_printf_uart(&LoraTX, "%s\r", send_buffer);
+            E220_transmit_payload(&LoraTX, send_buffer, strlen((char*)send_buffer));
         } else {
-            safe_printf("Erro ao receber mensagem da fila de buffer.\n");
+            safe_printf_uart(&huart2, "[ERRO] Falha ao receber da fila.\r");
         }
 
-        // Adiciona um pequeno delay para evitar sobrecarga
         osDelay(pdMS_TO_TICKS(10));
     }
 }
