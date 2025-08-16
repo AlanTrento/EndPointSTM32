@@ -56,6 +56,7 @@
 UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 osMutexId_t print_mutex = NULL;
+osMutexId_t tx_mutex = NULL;
 
 /*commit aqq*/
 /* Definitions for J1939Mensage */
@@ -69,7 +70,7 @@ const osThreadAttr_t J1939Mensage_attributes = {
 osThreadId_t FilterJ1939Handle;
 const osThreadAttr_t FilterJ1939_attributes = {
   .name = "FilterJ1939",
-  .priority = (osPriority_t) osPriorityNormal,
+  .priority = (osPriority_t) osPriorityAboveNormal,
   .stack_size = 128 * 4
 };
 /* Definitions for DebugUART */
@@ -185,10 +186,14 @@ int main(void)
   /* USER CODE BEGIN RTOS_MUTEX */
   // Criação do mutex
   initialize_mutexes();
-  if (print_mutex == NULL) {
+  if (print_mutex == NULL ) {
           safe_printf_uart(&huart2, "[ERRO] Mutex print_mutex não criado.\r\n");
           while (1);
       }
+  if (tx_mutex == NULL ) {
+            safe_printf_uart(&huart2, "[ERRO] Mutex tx_mutex não criado.\r\n");
+            while (1);
+        }
   /* USER CODE END RTOS_MUTEX */
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */
@@ -209,7 +214,7 @@ int main(void)
       }
 
   /* creation of message_queue */
-  message_queueHandle = osMessageQueueNew(40, sizeof(J1939_Message), &message_queue_attributes);
+  message_queueHandle = osMessageQueueNew(200, sizeof(J1939_Message), &message_queue_attributes);
   if (message_queueHandle == NULL) {
         safe_printf("Erro: Falha ao criar message_queueHandle.\n");
         while (1);
@@ -495,7 +500,7 @@ void StartDefaultTask(void *argument)
         }
 
         // Adiciona um delay pequeno para evitar sobrecarga
-        osDelay(1);
+        osDelay(5);
     }
 }
 /* USER CODE BEGIN Header_StartTask02 *///
@@ -526,7 +531,7 @@ void StartTask02(void *argument) {
         }
 
         // Delay opcional (se necessário para controlar a taxa de processamento)
-        vTaskDelay(pdMS_TO_TICKS(10));
+        vTaskDelay(pdMS_TO_TICKS(1));
     }
 }
 
@@ -568,41 +573,67 @@ void StartTask03(void *argument) {
     }
 }
 
+#define SEND_BUFFER_SIZE  256      // folgado
+#define JSON_BUFFER_SIZE  200
+
 void TaskImprime(void *argument) {
     J1939_Message received_msg;
-    static uint8_t send_buffer[256];
+    static uint8_t send_buffer[SEND_BUFFER_SIZE];
+    static char    msg_json[JSON_BUFFER_SIZE];
     LoraTX.uart_handler = &huart1;
-    //uint8_t test_data[] = "TESTE LoRa TX via USART1\r\n";
-    // Validação crítica
-    if (message_buffer_queue == NULL) {
-        safe_printf_uart(&huart2, "[ERRO] message_buffer_queue NÃO INICIALIZADA!\r\n");
+
+    if (!message_buffer_queue || !LoraTX.uart_handler || !print_mutex || !tx_mutex) {
+        safe_printf_uart(&huart2, "[ERRO] Init invalida na TaskImprime\r\n");
         while (1);
     }
 
-    if (LoraTX.uart_handler == NULL) {
-        safe_printf_uart(&huart2, "[ERRO] LoraTX.uart_handler NÃO DEFINIDO!\r\n");
-        while (1);
-    }
+    for (;;) {
+        if (xQueueReceive(message_buffer_queue, &received_msg, pdMS_TO_TICKS(10)) == pdPASS) {
 
-    if (print_mutex == NULL) {
-        safe_printf_uart(&huart2, "[ERRO] print_mutex NÃO CONFIGURADO!\r\n");
-        while (1);
-    }
+            // Monta JSON com checagem de espaço
+            int len = snprintf(msg_json, JSON_BUFFER_SIZE,
+                               "{\"id\":\"0x%08lX\",\"dlc\":%d,\"data\":[",
+                               received_msg.id, received_msg.dlc);
+            if (len < 0 || len >= JSON_BUFFER_SIZE) { continue; }
 
-    while (1) {
-    	//int8_t result = E220_transmit_payload(&LoraTX, test_data, sizeof(test_data) - 1);
-        if (xQueueReceive(message_buffer_queue, &received_msg, portMAX_DELAY) == pdPASS) {
+            for (int i = 0; i < received_msg.dlc; i++) {
+                int r = snprintf(msg_json + len, JSON_BUFFER_SIZE - len,
+                                 "\"%02X\"%s",
+                                 received_msg.data[i],
+                                 (i < received_msg.dlc - 1) ? "," : "");
+                if (r < 0) break;
+                len += r;
+                if (len >= JSON_BUFFER_SIZE - 6) break; // margem p/ "]}..."
+            }
+            len += snprintf(msg_json + len, JSON_BUFFER_SIZE - len, "]}"); // sem \n
 
-        	format_message_as_json(&received_msg, (char*)send_buffer);
-            safe_printf_uart(&LoraTX, "%s\r", send_buffer);
-            E220_transmit_payload(&LoraTX, send_buffer, strlen((char*)send_buffer));
+            // Envelopa com <START> ... <END>
+            int written = snprintf((char *)send_buffer, SEND_BUFFER_SIZE,
+                                   "<START>%s<END>", msg_json);
+            if (written < 0 || written >= SEND_BUFFER_SIZE) {
+                safe_printf_uart(&huart2, "[WARN] pacote truncado (%d)\r\n", written);
+                continue;
+            }
+
+            // Envia protegendo com mutex (lógica correta)
+            if (osMutexAcquire(tx_mutex, pdMS_TO_TICKS(50)) == osOK) {
+                E220_transmit_payload(&LoraTX, send_buffer, (size_t)written);
+                while (__HAL_UART_GET_FLAG(&huart1, UART_FLAG_TC) == RESET) { }
+                osMutexRelease(tx_mutex);
+            } else {
+                safe_printf_uart(&huart2, "[WARN] sem mutex TX\r\n");
+            }
+
+            vTaskDelay(pdMS_TO_TICKS(30));
         } else {
-            safe_printf_uart(&huart2, "[ERRO] Falha ao receber da fila.\r");
+            osDelay(pdMS_TO_TICKS(5));
         }
-
-        osDelay(pdMS_TO_TICKS(10));
     }
 }
+
+
+
+
 
 /**
   * @brief  Period elapsed callback in non blocking mode

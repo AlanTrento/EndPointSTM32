@@ -16,6 +16,7 @@
 #include "global.h"
 // Definição dos mutexes globais
 extern osMutexId_t print_mutex;
+extern osMutexId_t tx_mutex;
 extern struct LoRa_Handler LoraTX;
 extern osMessageQueueId_t message_buffer_queue;
 
@@ -33,6 +34,21 @@ void initialize_mutexes(void) {
         	 safe_printf( "ERRO: Falha ao criar print_mutex.\r\n");
         }
     }
+    // Atributos para tx_mutex
+        osMutexAttr_t tx_mutex_attr = {
+            .name = "TxMutex",
+            .attr_bits = osMutexPrioInherit,
+            .cb_mem = NULL,
+            .cb_size = 0
+        };
+
+        if (tx_mutex == NULL) {
+            tx_mutex = osMutexNew(&tx_mutex_attr);
+            if (tx_mutex == NULL) {
+                safe_printf("ERRO: Falha ao criar tx_mutex.\r\n");
+            }
+        }
+
 }
 void safe_printf(const char* format, ...) {
     if (print_mutex != NULL) {

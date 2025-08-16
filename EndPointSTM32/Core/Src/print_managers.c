@@ -72,6 +72,19 @@ void safe_printf_uart(UART_HandleTypeDef *huart, const char *format, ...) {
 }
 
 void format_message_as_json(J1939_Message *msg, char *buffer) {
+    int len = snprintf(buffer, 128, "{\"id\": \"0x%08lX\", \"dlc\": %d, \"data\": [",
+                       msg->id, msg->dlc);
+
+    for (int i = 0; i < msg->dlc; i++) {
+        len += snprintf(buffer + len, 128 - len, "0x%02X%s",
+                        msg->data[i], (i < msg->dlc - 1) ? ", " : "");
+    }
+
+    snprintf(buffer + len, 128 - len, "]}");
+}
+//mensagem  novo teste
+
+/*void format_message_as_json(J1939_Message *msg, char *buffer) {
     snprintf(buffer, 256,
              "{\"id\": \"0x%08lX\", \"dlc\": %d, \"data\": [",
              msg->id, msg->dlc);
@@ -82,4 +95,12 @@ void format_message_as_json(J1939_Message *msg, char *buffer) {
     }
 
     strcat(buffer, "]}");
+}
+*/
+
+
+void log_payload_debug(uint8_t *buffer, size_t len) {
+    char debug_buf[64];
+    snprintf(debug_buf, sizeof(debug_buf), "[DEBUG] TX len: %u | Head: \"%.40s\"\r\n", (unsigned)len, buffer);
+    safe_printf_uart(&huart2, debug_buf);
 }
