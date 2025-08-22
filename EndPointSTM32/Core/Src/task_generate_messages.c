@@ -15,28 +15,32 @@
 
 // Declaração da fila global
 extern osMessageQueueId_t message_queueHandle;
+extern volatile uint32_t msgs_geradas;
+extern volatile uint32_t msgs_descartadas;
 
 void send_timed_message(uint32_t id, uint8_t *data, uint8_t dlc, uint32_t interval_ms, uint32_t *last_sent) {
     uint32_t current_time = xTaskGetTickCount() * portTICK_PERIOD_MS;
 
-    // Verifica se é hora de enviar a mensagem
     if ((current_time - *last_sent) >= interval_ms) {
-        // Verifica o espaço disponível na fila antes de criar a mensagem
         UBaseType_t queue_space = uxQueueSpacesAvailable(message_queueHandle);
-        if (queue_space > 0) {
-        	 // Cria a mensagem
-			J1939_Message msg;
-			msg.id = id;
-			msg.dlc = dlc;
-			memcpy(msg.data, data, dlc);
 
-			// Envia a mensagem para a fila
-			if (xQueueSend(message_queueHandle, &msg, pdMS_TO_TICKS(100)) != pdPASS) {
-				safe_printf("Erro ao enviar mensagem para fila - ID: 0x%lX (timeout)\n", msg.id);
-			} else {
-				// Atualiza o timestamp do último envio
-				*last_sent = current_time;
-			}
+        // Verifica se há espaço
+        if (queue_space > 0) {
+            J1939_Message msg;
+            msg.id = id;
+            msg.dlc = dlc;
+            memcpy(msg.data, data, dlc);
+
+            if (xQueueSend(message_queueHandle, &msg, pdMS_TO_TICKS(100)) == pdPASS) {
+                msgs_geradas++; // ✅ Contador incrementa quando envia
+                *last_sent = current_time;
+            } else {
+                msgs_descartadas++; // ❌ Falha no envio
+                safe_printf("Erro ao enviar mensagem para fila - ID: 0x%lX (timeout)\n", msg.id);
+            }
+        } else {
+            msgs_descartadas++; // ❌ Sem espaço
+            safe_printf("[WARN] Fila cheia, descartando ID: 0x%lX\n", id);
         }
     }
 }
@@ -137,10 +141,10 @@ void StartTaskGenerateMessages(void *argument) {
         send_timed_message(0x18F00400, speed_data, 8, 500, &last_sent_speed);     // Velocidade
         send_timed_message(0x18F00500, brake_data, 8, 500, &last_sent_brake);     // Estado do freio
         send_timed_message(0x18F00600, aux_fuel_data, 8, 500, &last_sent_aux_fuel); // Combustível auxiliar
-        send_timed_message(0x18FEF400, fuel_main_data, 8, 1000, &last_sent_fuel_main); // Nível de combustível principal
-        send_timed_message(0x18FEF500, temp_data, 8, 1000, &last_sent_temp);      // Temperatura ambiente
-        send_timed_message(0x18FEF600, spray_data, 8, 1000, &last_sent_spray);    // Litros pulverizados
-        send_timed_message(0x18FEF700, seed_data, 8, 1000, &last_sent_seed);      // Contagem de sementes
+        send_timed_message(0x18FEF400, fuel_main_data, 8, 1000, &last_sent_fuel_main); // Nível de combustível principal-------------
+        send_timed_message(0x18FEF500, temp_data, 8, 1000, &last_sent_temp);      // Temperatura ambiente-------------
+        send_timed_message(0x18FEF600, spray_data, 8, 1000, &last_sent_spray);    // Litros pulverizados-------------
+        send_timed_message(0x18FEF700, seed_data, 8, 1000, &last_sent_seed);      // Contagem de sementes-------------
 
         // Aguarda um curto intervalo antes de verificar novamente
         osDelay(pdMS_TO_TICKS(10));

@@ -57,6 +57,10 @@ UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 osMutexId_t print_mutex = NULL;
 osMutexId_t tx_mutex = NULL;
+/* Monitoramento de throughput */
+volatile uint32_t msgs_geradas = 0;
+volatile uint32_t msgs_processadas = 0;
+volatile uint32_t msgs_descartadas = 0;
 
 /*commit aqq*/
 /* Definitions for J1939Mensage */
@@ -104,7 +108,13 @@ const osMessageQueueAttr_t message_print_queue_attributes = {
 };
 osMessageQueueId_t message_buffer_queue = NULL;
 
+const osThreadAttr_t MonitorTask_attributes = {
+    .name = "MonitorTask",
+    .priority = (osPriority_t)osPriorityLow,
+    .stack_size = 128 * 4
+};
 
+osThreadId_t MonitorTaskHandle;
 /* USER CODE BEGIN PV */
 
 /* USER CODE END PV */
@@ -118,6 +128,7 @@ void StartDefaultTask(void *argument);
 void StartTask02(void *argument);
 void StartTask03(void *argument);
 void TaskImprime(void *argument);
+void TaskMonitor(void *argument);
 struct LoRa_Handler LoraTX = {0};
 /* USER CODE BEGIN PFP */
 
@@ -253,6 +264,8 @@ int main(void)
 
 
   ImprimeTaskHandle = osThreadNew(TaskImprime, NULL, &ImprimeTask_attributes);
+
+  MonitorTaskHandle = osThreadNew(TaskMonitor, NULL, &MonitorTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -483,58 +496,25 @@ static void MX_GPIO_Init(void)
 /* USER CODE END Header_StartDefaultTask */
 void StartDefaultTask(void *argument)
 {
-
-    /* Infinite loop */
     for (;;)
     {
-
-        // Chama a função para gerar mensagens
         StartTaskGenerateMessages(NULL);
-
-        // Verifica o estado da fila (vazia ou cheia)
-        UBaseType_t queue_space = uxQueueSpacesAvailable(message_queueHandle);
-        UBaseType_t queue_items = uxQueueMessagesWaiting(message_queueHandle);
-
-        if (queue_space == 0) {
-            safe_printf("ERRO: Fila principal está cheia! Itens na fila: %lu\n", queue_items);
-        }
-
-        // Adiciona um delay pequeno para evitar sobrecarga
-        osDelay(5);
+        osDelay(2);
     }
 }
 /* USER CODE BEGIN Header_StartTask02 *///
 
 void StartTask02(void *argument) {
     J1939_Message received_msg;
-//
+
     for (;;) {
-        // Recebe a mensagem da fila
-        if (xQueueReceive(message_queueHandle, &received_msg, portMAX_DELAY) != pdPASS) {
-            safe_printf("ERRO: Falha ao receber mensagem da fila principal.\n");
-            continue;
+        if (xQueueReceive(message_queueHandle, &received_msg, portMAX_DELAY) == pdPASS) {
+            msgs_processadas++;
+            filter_graph_messages(received_msg.id, received_msg.data, received_msg.dlc);
         }
-
-        // Verifica se a mensagem recebida é válida
-        if (received_msg.id == 0 && received_msg.dlc == 0) {
-            safe_printf("ERRO: Mensagem inválida recebida da fila principal.\n");
-            continue;
-        }
-        //print_nofiltered_message(received_msg);
-        // Aplica o filtro
-        filter_graph_messages(received_msg.id, received_msg.data, received_msg.dlc);
-
-        // Verifica o estado da fila após processamento
-        UBaseType_t queue_space = uxQueueSpacesAvailable(message_queueHandle);
-        if (queue_space == 0) {
-            safe_printf("ERRO: Fila principal está cheia após processamento!\n");
-        }
-
-        // Delay opcional (se necessário para controlar a taxa de processamento)
-        vTaskDelay(pdMS_TO_TICKS(1));
+        taskYIELD();
     }
 }
-
 /* USER CODE BEGIN Header_StartTask03 */
 /**
 * @brief Function implementing the DebugUART thread.
@@ -572,67 +552,121 @@ void StartTask03(void *argument) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
+//////////////TASKIMPRIME
+// ==== SLIP ====
+#define SLIP_END     0xC0
+#define SLIP_ESC     0xDB
+#define SLIP_ESC_END 0xDC
+#define SLIP_ESC_ESC 0xDD
 
-#define SEND_BUFFER_SIZE  256      // folgado
-#define JSON_BUFFER_SIZE  200
+static uint16_t crc16_ccitt_false(const uint8_t* data, size_t len) {
+    uint16_t crc = 0xFFFF;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= (uint16_t)data[i] << 8;
+        for (int b = 0; b < 8; ++b) {
+            crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
+static size_t slip_encode(const uint8_t* in, size_t in_len, uint8_t* out, size_t out_max) {
+    size_t o = 0;
+    for (size_t i = 0; i < in_len; ++i) {
+        uint8_t c = in[i];
+        if (c == SLIP_END) {
+            if (o + 2 > out_max) return 0;
+            out[o++] = SLIP_ESC; out[o++] = SLIP_ESC_END;
+        } else if (c == SLIP_ESC) {
+            if (o + 2 > out_max) return 0;
+            out[o++] = SLIP_ESC; out[o++] = SLIP_ESC_ESC;
+        } else {
+            if (o + 1 > out_max) return 0;
+            out[o++] = c;
+        }
+    }
+    if (o + 1 > out_max) return 0;
+    out[o++] = SLIP_END; // delimitador de fim de quadro
+    return o;
+}
 
 void TaskImprime(void *argument) {
     J1939_Message received_msg;
-    static uint8_t send_buffer[SEND_BUFFER_SIZE];
-    static char    msg_json[JSON_BUFFER_SIZE];
+    uint8_t raw[1 + 4 + 1 + 8 + 2];       // TYPE + ID + DLC + DATA + CRC
+    uint8_t send_buffer[64];              // SLIP codificado
     LoraTX.uart_handler = &huart1;
 
-    if (!message_buffer_queue || !LoraTX.uart_handler || !print_mutex || !tx_mutex) {
-        safe_printf_uart(&huart2, "[ERRO] Init invalida na TaskImprime\r\n");
-        while (1);
-    }
-
     for (;;) {
-        if (xQueueReceive(message_buffer_queue, &received_msg, pdMS_TO_TICKS(10)) == pdPASS) {
+        if (xQueueReceive(message_buffer_queue, &received_msg, pdMS_TO_TICKS(50)) == pdPASS) {
+            size_t pos = 0;
 
-            // Monta JSON com checagem de espaço
-            int len = snprintf(msg_json, JSON_BUFFER_SIZE,
-                               "{\"id\":\"0x%08lX\",\"dlc\":%d,\"data\":[",
-                               received_msg.id, received_msg.dlc);
-            if (len < 0 || len >= JSON_BUFFER_SIZE) { continue; }
+            // TYPE
+            raw[pos++] = 0x01;
 
-            for (int i = 0; i < received_msg.dlc; i++) {
-                int r = snprintf(msg_json + len, JSON_BUFFER_SIZE - len,
-                                 "\"%02X\"%s",
-                                 received_msg.data[i],
-                                 (i < received_msg.dlc - 1) ? "," : "");
-                if (r < 0) break;
-                len += r;
-                if (len >= JSON_BUFFER_SIZE - 6) break; // margem p/ "]}..."
-            }
-            len += snprintf(msg_json + len, JSON_BUFFER_SIZE - len, "]}"); // sem \n
+            // CAN_ID big-endian
+            raw[pos++] = (uint8_t)((received_msg.id >> 24) & 0xFF);
+            raw[pos++] = (uint8_t)((received_msg.id >> 16) & 0xFF);
+            raw[pos++] = (uint8_t)((received_msg.id >>  8) & 0xFF);
+            raw[pos++] = (uint8_t)( received_msg.id        & 0xFF);
 
-            // Envelopa com <START> ... <END>
-            int written = snprintf((char *)send_buffer, SEND_BUFFER_SIZE,
-                                   "<START>%s<END>", msg_json);
-            if (written < 0 || written >= SEND_BUFFER_SIZE) {
-                safe_printf_uart(&huart2, "[WARN] pacote truncado (%d)\r\n", written);
+            // DLC
+            uint8_t dlc = (received_msg.dlc <= 8) ? received_msg.dlc : 8;
+            raw[pos++] = dlc;
+
+            // DATA
+            for (uint8_t i = 0; i < dlc; ++i) raw[pos++] = received_msg.data[i];
+
+            // CRC16-CCITT (FALSE) sobre TYPE..DATA (big-endian na saída)
+            uint16_t crc = crc16_ccitt_false(raw, pos);
+            raw[pos++] = (uint8_t)((crc >> 8) & 0xFF); // Hi
+            raw[pos++] = (uint8_t)( crc       & 0xFF); // Lo
+
+            // SLIP encode
+            size_t written = slip_encode(raw, pos, send_buffer, sizeof(send_buffer));
+            if (written == 0) {
+                safe_printf_uart(&huart2, "[WARN] SLIP encode overflow\n");
                 continue;
             }
 
-            // Envia protegendo com mutex (lógica correta)
             if (osMutexAcquire(tx_mutex, pdMS_TO_TICKS(50)) == osOK) {
-                E220_transmit_payload(&LoraTX, send_buffer, (size_t)written);
+                E220_transmit_payload(&LoraTX, send_buffer, written);
                 while (__HAL_UART_GET_FLAG(&huart1, UART_FLAG_TC) == RESET) { }
                 osMutexRelease(tx_mutex);
             } else {
-                safe_printf_uart(&huart2, "[WARN] sem mutex TX\r\n");
+                safe_printf_uart(&huart2, "[WARN] sem mutex TX\n");
             }
 
-            vTaskDelay(pdMS_TO_TICKS(30));
+            // Com binário leve, você pode reduzir o delay
+            vTaskDelay(pdMS_TO_TICKS(5));
         } else {
-            osDelay(pdMS_TO_TICKS(5));
+            osDelay(2);
         }
     }
 }
 
+///////////FIM TASKIMPRIME
 
 
+void TaskMonitor(void *argument) {
+    uint32_t prev_geradas = 0, prev_processadas = 0, prev_descartadas = 0;
+
+    for (;;) {
+        osDelay(pdMS_TO_TICKS(5000)); // a cada 5 segundos
+
+        uint32_t g = msgs_geradas;
+        uint32_t p = msgs_processadas;
+        uint32_t d = msgs_descartadas;
+
+        safe_printf("[MONITOR] Últimos 5s -> Geradas: %lu | Processadas: %lu | Descartadas: %lu\r\n",
+                    g - prev_geradas,
+                    p - prev_processadas,
+                    d - prev_descartadas);
+
+        prev_geradas = g;
+        prev_processadas = p;
+        prev_descartadas = d;
+    }
+}
 
 
 /**
