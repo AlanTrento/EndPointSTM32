@@ -19,7 +19,7 @@ extern osMessageQueueId_t message_queueHandle2;
 // Função para filtrar mensagens relevantes para gráficos
 void filter_graph_messages(uint32_t id, uint8_t data[], int dlc) {
     // IDs das mensagens relevantes para gráficos
-    uint32_t graph_message_ids[] = {0x18FEF700, 0x18FEF600, 0x18FEF500, 0x18FEF400};
+    uint32_t graph_message_ids[] = {0x18FEF700, 0x18FEF600, 0x18FEF500, 0x18FEF400, 0x18F00400};
     int num_graph_messages = sizeof(graph_message_ids) / sizeof(graph_message_ids[0]);
 
     // Verifica se o ID da mensagem está na lista de IDs relevantes
@@ -33,7 +33,7 @@ void filter_graph_messages(uint32_t id, uint8_t data[], int dlc) {
 
             // Altera o último byte da mensagem para 0x11, se o DLC for maior que 0
             if (dlc > 0) {
-                filtered_msg.data[dlc - 1] = 0x11; // Altera o último byte
+               // filtered_msg.data[dlc - 1] = 0x11; // Altera o último byte
             } else {
                 safe_printf("AVISO: DLC inválido para mensagem filtrada - ID: 0x%X\n", id);
             }
