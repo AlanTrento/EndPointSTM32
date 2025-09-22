@@ -185,7 +185,7 @@ void StartTaskGenerateMessages(void *argument) {
             if (seed_count > 10000) seed_count = 10000;
 
             // ----------------------------------------------------
-            // 3) SPRAY (litros pulverizados) - inicia em 0 -> final ~2005, varia 1900..2005
+            // 3) SPRAY (litros pulverizados) - inicia em 0 -> final ~2005, varia 1900..2005..
             // ----------------------------------------------------
             int spray_target_min = SPRAY_MIN_START + (int)((SPRAY_MIN_FINAL - SPRAY_MIN_START) * speed_progress + 0.5f);
             int spray_target_max = SPRAY_MAX_START + (int)((SPRAY_MAX_FINAL - SPRAY_MAX_START) * speed_progress + 0.5f);
